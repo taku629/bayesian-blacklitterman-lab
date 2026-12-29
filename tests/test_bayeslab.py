@@ -11,7 +11,7 @@ from bayeslab.black_litterman import (
     run_bayesian_portfolio_backtest,
     solve_cvar_lp,
 )
-from bayeslab.mcmc_sv import run_mcmc_stochastic_volatility
+from bayeslab.mcmc_sv import run_mcmc_stochastic_volatility, run_multichain_mcmc_sv
 
 
 def test_black_litterman_limiting_behavior() -> None:
@@ -61,3 +61,15 @@ def test_real_etf_bayesian_oos_and_mcmc_sv() -> None:
     assert 0.85 < float(np.mean(sv.phi_samples)) < 0.999
     assert 0.05 < sv.acceptance_rate < 0.80
     assert sv.ess_phi > 15.0
+
+
+def test_multichain_mcmc_split_rhat_convergence() -> None:
+    root = Path(__file__).resolve().parents[1]
+    df = pd.read_csv(root / "data" / "macro_etf_returns.csv")
+    spy = df["SPY"].to_numpy(dtype=float)
+
+    diag = run_multichain_mcmc_sv(spy, n_chains=3, n_draws=600, burn_in=250)
+    assert diag.rhat_mu < 1.10
+    assert diag.rhat_phi < 1.10
+    assert diag.rhat_sigma_eta < 1.10
+    assert diag.pooled_ess_phi > 45.0

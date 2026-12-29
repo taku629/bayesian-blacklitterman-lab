@@ -134,3 +134,60 @@ def run_mcmc_stochastic_volatility(
         filtered_ann_vol=filtered_ann_vol,
         realized_ann_vol=realized,
     )
+
+
+@dataclass(frozen=True)
+class MultiChainDiagnostics:
+    """Multi-chain MCMC convergence diagnostics (split Gelman-Rubin R-hat and pooled ESS)."""
+
+    n_chains: int
+    rhat_mu: float
+    rhat_phi: float
+    rhat_sigma_eta: float
+    pooled_ess_phi: float
+
+
+def compute_split_rhat(chains: list[np.ndarray]) -> float:
+    """Computes split-chain Gelman-Rubin R-hat convergence statistic (target < 1.05)."""
+    split_chains: list[np.ndarray] = []
+    for c in chains:
+        half = len(c) // 2
+        if half < 2:
+            raise ValueError("Each chain must have at least 4 draws for split R-hat")
+        split_chains.append(c[:half])
+        split_chains.append(c[half : 2 * half])
+
+    m = len(split_chains)
+    n = len(split_chains[0])
+    means = np.array([float(np.mean(c)) for c in split_chains])
+    variances = np.array([float(np.var(c, ddof=1)) for c in split_chains])
+
+    w = float(np.mean(variances))
+    b = float(n * np.var(means, ddof=1)) if m > 1 else 0.0
+    if w <= 1e-15:
+        return 1.0
+    var_hat = ((n - 1.0) / n) * w + (1.0 / n) * b
+    return float(np.sqrt(max(var_hat / w, 1.0)))
+
+
+def run_multichain_mcmc_sv(
+    returns: np.ndarray,
+    n_chains: int = 3,
+    n_draws: int = 800,
+    burn_in: int = 300,
+    base_seed: int = 42,
+) -> MultiChainDiagnostics:
+    """Runs independent MCMC chains and returns split R-hat and pooled ESS diagnostics."""
+    results = [
+        run_mcmc_stochastic_volatility(
+            returns, n_draws=n_draws, burn_in=burn_in, seed=base_seed + 101 * k
+        )
+        for k in range(n_chains)
+    ]
+    return MultiChainDiagnostics(
+        n_chains=n_chains,
+        rhat_mu=compute_split_rhat([r.mu_samples for r in results]),
+        rhat_phi=compute_split_rhat([r.phi_samples for r in results]),
+        rhat_sigma_eta=compute_split_rhat([r.sigma_eta_samples for r in results]),
+        pooled_ess_phi=float(sum(r.ess_phi for r in results)),
+    )
